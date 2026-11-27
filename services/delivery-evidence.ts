@@ -2,6 +2,13 @@ import "server-only";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  S3ServiceException,
+} from "@aws-sdk/client-s3";
+import {
   mkdir,
   readFile,
   realpath,
@@ -9,7 +16,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
@@ -19,11 +26,13 @@ import { assertRole } from "@/lib/policy";
 import { prisma } from "@/lib/prisma";
 import { inventoryId } from "@/validators/inventory";
 import { assertDestination, canVerify } from "./delivery-transactions";
+import { readS3EvidenceStorageConfig } from "./delivery-evidence-storage";
 import { audit, lockedWrite } from "./locked-write";
 import type { Actor } from "./users";
 
 const maxFileSize = 5 * 1024 * 1024;
 const maxRequestSize = maxFileSize + 32 * 1024;
+type EvidenceStorageMode = "filesystem" | "s3";
 const allowed = {
   "image/jpeg": "jpeg",
   "image/png": "png",
@@ -38,15 +47,57 @@ const evidenceInfo = {
   createdAt: true,
 } as const;
 
-async function evidenceDirectory() {
-  const configured = process.env.DELIVERY_EVIDENCE_DIR;
-  if (process.env.NODE_ENV === "production" && !configured) {
+function evidenceStorageMode(): EvidenceStorageMode {
+  const configured = process.env.DELIVERY_EVIDENCE_STORAGE ?? "filesystem";
+  if (
+    configured !== "filesystem" &&
+    configured !== "s3"
+  ) {
+    throw new AppError(
+      503,
+      "STORAGE_UNAVAILABLE",
+      "Evidence storage must be configured as filesystem or s3.",
+    );
+  }
+  if (
+    configured === "filesystem" &&
+    process.env.NODE_ENV === "production" &&
+    !process.env.DELIVERY_EVIDENCE_DIR
+  ) {
     throw new AppError(
       503,
       "STORAGE_UNAVAILABLE",
       "Evidence storage is not configured.",
     );
   }
+  return configured;
+}
+
+let client: S3Client | undefined;
+function s3Client() {
+  const configuration = readS3EvidenceStorageConfig();
+  client ??= new S3Client({
+    region: configuration.region,
+    endpoint: configuration.endpoint,
+    forcePathStyle: true,
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    credentials: {
+      accessKeyId: configuration.accessKeyId,
+      secretAccessKey: configuration.secretAccessKey,
+    },
+  });
+  return { client, bucket: configuration.bucket };
+}
+
+async function evidenceDirectory() {
+  if (evidenceStorageMode() !== "filesystem") {
+    throw new AppError(
+      503,
+      "STORAGE_UNAVAILABLE",
+      "Filesystem evidence storage is not enabled.",
+    );
+  }
+  const configured = process.env.DELIVERY_EVIDENCE_DIR;
   const directory = resolve(/*turbopackIgnore: true*/
     configured ??
       join(
@@ -80,6 +131,72 @@ async function evidenceDirectory() {
     );
   }
   return canonical;
+}
+
+async function putEvidenceObject(fileKey: string, body: Buffer) {
+  if (evidenceStorageMode() === "s3") {
+    const storage = s3Client();
+    await storage.client.send(
+      new PutObjectCommand({
+        Bucket: storage.bucket,
+        Key: fileKey,
+        Body: body,
+        ContentLength: body.length,
+        ContentType: "image/jpeg",
+      }),
+    );
+    return;
+  }
+  const path = join(await evidenceDirectory(), fileKey);
+  await writeFile(path, body, { flag: "wx", mode: 0o600 });
+}
+
+async function deleteEvidenceObject(fileKey: string) {
+  if (evidenceStorageMode() === "s3") {
+    const storage = s3Client();
+    await storage.client.send(
+      new DeleteObjectCommand({ Bucket: storage.bucket, Key: fileKey }),
+    );
+    return;
+  }
+  await unlink(join(await evidenceDirectory(), fileKey));
+}
+
+async function readEvidenceObject(fileKey: string) {
+  if (evidenceStorageMode() === "s3") {
+    const storage = s3Client();
+    try {
+      const object = await storage.client.send(
+        new GetObjectCommand({ Bucket: storage.bucket, Key: fileKey }),
+      );
+      if (!object.Body)
+        throw new AppError(404, "NOT_FOUND", "Delivery evidence file not found.");
+      return Buffer.from(await object.Body.transformToByteArray());
+    } catch (error) {
+      if (
+        error instanceof S3ServiceException &&
+        error.$metadata.httpStatusCode === 404
+      ) {
+        throw new AppError(
+          404,
+          "NOT_FOUND",
+          "Delivery evidence file not found.",
+        );
+      }
+      throw error;
+    }
+  }
+  return readFile(join(await evidenceDirectory(), fileKey)).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT")
+        throw new AppError(
+          404,
+          "NOT_FOUND",
+          "Delivery evidence file not found.",
+        );
+      throw error;
+    },
+  );
 }
 
 async function uploadForm(request: Request) {
@@ -134,7 +251,7 @@ async function uploadForm(request: Request) {
   }
 }
 
-async function normalizePhoto(file: File, quarantinePath: string) {
+async function normalizePhoto(file: File) {
   const format = Object.hasOwn(allowed, file.type)
     ? allowed[file.type as keyof typeof allowed]
     : null;
@@ -147,6 +264,7 @@ async function normalizePhoto(file: File, quarantinePath: string) {
   if (file.size > maxFileSize)
     throw new AppError(413, "FILE_TOO_LARGE", "Photos can be up to 5 MiB.");
   const source = Buffer.from(await file.arrayBuffer());
+  const quarantinePath = join(tmpdir(), `resqgrid-${randomUUID()}.quarantine`);
   await writeFile(quarantinePath, source, { flag: "wx", mode: 0o600 });
   try {
     const scanner = process.env.DELIVERY_EVIDENCE_SCANNER;
@@ -221,18 +339,14 @@ export async function uploadEvidence(actor: Actor, request: Request) {
       "DISPATCH_INELIGIBLE",
       "This delivery cannot receive evidence.",
     );
-  const directory = await evidenceDirectory();
+  evidenceStorageMode();
   const fileKey = randomUUID();
-  const photo = await normalizePhoto(
-    file,
-    join(directory, `${fileKey}.quarantine`),
-  );
-  const path = join(directory, fileKey);
+  const photo = await normalizePhoto(file);
   const sanitizedName = file.name
     .replace(/\.[^.]+$/, "")
     .replace(/[^a-zA-Z0-9_-]/g, "_")
     .slice(0, 80);
-  await writeFile(path, photo, { flag: "wx", mode: 0o600 });
+  await putEvidenceObject(fileKey, photo);
   try {
     return await lockedWrite(actor, "GROUND_OFFICER", async (tx) => {
       const current = await tx.dispatch.findUniqueOrThrow({
@@ -272,7 +386,13 @@ export async function uploadEvidence(actor: Actor, request: Request) {
     const existing = await prisma.deliveryEvidence
       .findUnique({ where: { fileKey }, select: { id: true } })
       .catch(() => undefined);
-    if (existing === null) await unlink(path).catch(() => {});
+    if (existing === null)
+      await deleteEvidenceObject(fileKey).catch((cleanupError) => {
+        throw new AggregateError(
+          [error, cleanupError],
+          "Evidence metadata failed and the uploaded object could not be removed.",
+        );
+      });
     throw error;
   }
 }
@@ -293,12 +413,7 @@ export async function downloadEvidence(actor: Actor, rawId: string) {
       "Delivery evidence is not attached to a verification.",
     );
   }
-  const path = join(await evidenceDirectory(), evidence.fileKey);
-  const body = await readFile(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT")
-      throw new AppError(404, "NOT_FOUND", "Delivery evidence file not found.");
-    throw error;
-  });
+  const body = await readEvidenceObject(evidence.fileKey);
   await audit(
     prisma,
     actor,
