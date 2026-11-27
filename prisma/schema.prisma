@@ -1,0 +1,855 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+enum Role {
+  ADMIN
+  AUTHORITY
+  GROUND_OFFICER
+}
+model User {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  email String @unique
+  passwordHash String
+  role Role
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  assignments FieldAssignment[] @relation("OfficerAssignments")
+  assignedBy FieldAssignment[] @relation("AssignedBy")
+  auditLogs AuditLog[]
+  inventoryTransactions InventoryTransaction[]
+  rescueOperations RescueOperation[]
+  resourceRequests ResourceRequest[]
+  allocations Allocation[]
+  allocationEvents AllocationEvent[]
+  allocationMutations AllocationMutation[]
+  @@index([role, isActive])
+  createdDispatches Dispatch[] @relation("DispatchCreator")
+  sentDispatches Dispatch[] @relation("DispatchSender")
+  deliveryVerifications DeliveryVerification[]
+  deliveryEvidence DeliveryEvidence[]
+  reportedDiscrepancies DeliveryDiscrepancy[] @relation("DiscrepancyReporter")
+  reviewedDiscrepancies DeliveryDiscrepancy[] @relation("DiscrepancyReviewer")
+  dispatchEvents DispatchEvent[]
+  dispatchMutations DispatchMutation[]
+  citizenRequestEvents CitizenRequestEvent[]
+}
+model FieldAssignment {
+  id String @id @default(uuid()) @db.Uuid
+  officerId String @db.Uuid
+  areaId String @db.Uuid
+  assignedById String @db.Uuid
+  createdAt DateTime @default(now())
+  officer User @relation("OfficerAssignments", fields: [officerId], references: [id])
+  area Area @relation(fields: [areaId], references: [id])
+  assignedBy User @relation("AssignedBy", fields: [assignedById], references: [id])
+  @@unique([officerId, areaId])
+  @@index([areaId])
+  @@index([assignedById])
+}
+model Area {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  district String
+  state String
+  latitude Float?
+  longitude Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  assignments FieldAssignment[]
+  inventoryLocations InventoryLocation[]
+  rescueOperations RescueOperation[]
+  @@unique([name, district, state])
+  @@index([state, district])
+  dispatches Dispatch[]
+  deliveryVerifications DeliveryVerification[]
+  citizenRequests CitizenRescueRequest[]
+  rescueClusters RescueCluster[]
+}
+model AuditLog {
+  id String @id @default(uuid()) @db.Uuid
+  actorId String @db.Uuid
+  action String
+  entityType String
+  entityId String @db.Uuid
+  metadata Json
+  createdAt DateTime @default(now())
+  actor User @relation(fields: [actorId], references: [id])
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
+}
+// Shared transaction lock serializes account and inventory changes.
+model SecurityState {
+  id String @id
+  revision Int @default(0)
+}
+// Persistent account-scoped limiter, shared by all application instances.
+model LoginAttempt {
+  id String @id
+  count Int @default(0)
+  expiresAt DateTime
+  @@index([expiresAt])
+}
+
+enum ResourceUnit {
+  PIECE
+  BOX
+  PACKET
+  LITER
+  KG
+  SET
+}
+
+enum InventoryTransactionType {
+  STOCK_IN
+  STOCK_ADJUSTMENT_IN
+  STOCK_ADJUSTMENT_OUT
+  MARK_MAINTENANCE
+  RESTORE_FROM_MAINTENANCE
+  MARK_UNUSABLE
+  RESERVE
+  RELEASE
+  DISPATCH
+  RECEIVE_DELIVERY
+  REPORT_SHORTAGE
+  QUARANTINE_DELIVERY
+}
+
+enum UnusableDisposition {
+  DAMAGED
+  EXPIRED
+}
+
+model ResourceCategory {
+  id          String     @id @default(uuid()) @db.Uuid
+  name        String
+  nameKey     String     @unique
+  description String
+  isActive    Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  resources   Resource[]
+}
+
+model Resource {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  name                   String
+  sku                    String                 @unique
+  categoryId             String                 @db.Uuid
+  description            String
+  unit                   ResourceUnit
+  isConsumable           Boolean
+  requiresExpiryTracking Boolean
+  isActive               Boolean                @default(true)
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+  category               ResourceCategory       @relation(fields: [categoryId], references: [id])
+  stocks                 InventoryStock[]
+  batches                InventoryBatch[]
+  transactions           InventoryTransaction[]
+
+  requests ResourceRequest[]
+  allocationItems AllocationItem[]
+  @@index([categoryId, isActive])
+  @@index([isActive, name])
+  dispatchItems DispatchItem[]
+}
+
+model InventoryLocation {
+  id           String                 @id @default(uuid()) @db.Uuid
+  name         String
+  code         String                 @unique
+  address      String
+  district     String
+  state        String
+  latitude     Float?
+  longitude    Float?
+  areaId       String?                @db.Uuid
+  isActive     Boolean                @default(true)
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  area         Area?                  @relation(fields: [areaId], references: [id])
+  stocks       InventoryStock[]
+  batches      InventoryBatch[]
+  transactions InventoryTransaction[]
+
+  allocationItems AllocationItem[]
+  @@index([areaId, isActive])
+  @@index([state, district])
+  dispatchItems DispatchItem[]
+}
+
+model InventoryBatch {
+  id           String                 @id @default(uuid()) @db.Uuid
+  resourceId   String                 @db.Uuid
+  locationId   String                 @db.Uuid
+  batchNumber  String
+  expiryDate   DateTime?
+  receivedAt   DateTime               @default(now())
+  createdAt    DateTime               @default(now())
+  resource     Resource               @relation(fields: [resourceId], references: [id])
+  location     InventoryLocation      @relation(fields: [locationId], references: [id])
+  stocks       InventoryStock[]
+  transactions InventoryTransaction[]
+
+  allocationItems AllocationItem[]
+  @@unique([resourceId, locationId, batchNumber])
+  @@index([expiryDate])
+  dispatchItems DispatchItem[]
+}
+
+model InventoryStock {
+  id             String            @id @default(uuid()) @db.Uuid
+  resourceId     String            @db.Uuid
+  locationId     String            @db.Uuid
+  batchId        String?           @db.Uuid
+  // Batch UUID or a fixed sentinel for unbatched balances.
+  batchKey       String
+  availableQty   Int               @default(0)
+  reservedQty    Int               @default(0)
+  inTransitQty   Int               @default(0)
+  deliveredQty   Int               @default(0)
+  inUseQty       Int               @default(0)
+  maintenanceQty Int               @default(0)
+  unusableQty    Int               @default(0)
+  lostQty        Int               @default(0)
+  version        Int               @default(0)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  resource       Resource          @relation(fields: [resourceId], references: [id])
+  location       InventoryLocation @relation(fields: [locationId], references: [id])
+  batch          InventoryBatch?   @relation(fields: [batchId], references: [id])
+
+  @@unique([resourceId, locationId, batchKey])
+  @@index([locationId, resourceId])
+  @@index([batchId])
+  unresolvedQty Int?
+  quarantinedQty Int?
+}
+
+model InventoryTransaction {
+  id              String                   @id @default(uuid()) @db.Uuid
+  resourceId      String                   @db.Uuid
+  locationId      String                   @db.Uuid
+  batchId         String?                  @db.Uuid
+  transactionType InventoryTransactionType
+  quantity        Int
+  unit            ResourceUnit
+  beforeState     Json
+  afterState      Json
+  reason          String
+  disposition     UnusableDisposition?
+  sourceState     InventoryBalanceState?
+  destinationState InventoryBalanceState?
+  referenceType   String?
+  referenceId     String?
+  idempotencyKey  String
+  requestHash     String
+  performedById   String                   @db.Uuid
+  createdAt       DateTime                 @default(now())
+  resource        Resource                 @relation(fields: [resourceId], references: [id])
+  location        InventoryLocation        @relation(fields: [locationId], references: [id])
+  batch           InventoryBatch?          @relation(fields: [batchId], references: [id])
+  performedBy     User                     @relation(fields: [performedById], references: [id])
+
+  @@unique([performedById, idempotencyKey])
+  @@index([createdAt, id])
+  @@index([resourceId, createdAt])
+  @@index([locationId, createdAt])
+  @@index([batchId])
+  @@index([referenceType, referenceId])
+}
+
+enum InventoryBalanceState {
+  AVAILABLE
+  RESERVED
+  IN_TRANSIT
+  DELIVERED
+  UNRESOLVED_SHORTAGE
+  QUARANTINED
+}
+
+enum OrganizationType {
+  NDRF
+  SDRF
+  FIRE_SERVICE
+  POLICE
+  MEDICAL
+  VOLUNTEER
+  OTHER
+}
+
+enum TeamStatus {
+  AVAILABLE
+  ASSIGNED
+  UNAVAILABLE
+}
+
+enum OperationPriority {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum OperationStatus {
+  PLANNED
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum ResourceRequestStatus {
+  PENDING
+  PARTIALLY_ALLOCATED
+  ALLOCATED
+  CANCELLED
+}
+
+enum AllocationStatus {
+  DISPATCHED
+  RESERVED
+  PARTIALLY_RELEASED
+  CANCELLED
+  RELEASED
+}
+
+enum AllocationEventType {
+  ALLOCATION_CREATED
+  ALLOCATION_MODIFIED
+  RESERVATION_CREATED
+  RESERVATION_RELEASED
+  ALLOCATION_CANCELLED
+  COORDINATION_NOTE_ADDED
+}
+
+model RescueTeam {
+  id                String @id @default(uuid()) @db.Uuid
+  name              String
+  code              String @unique
+  organizationType  OrganizationType
+  contactPerson     String?
+  contactPhone      String?
+  baseLocation      String?
+  latitude          Float?
+  longitude         Float?
+  operationalStatus TeamStatus @default(AVAILABLE)
+  isActive          Boolean @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  allocations       Allocation[]
+  assignments       OperationTeam[]
+
+  @@index([isActive, operationalStatus])
+  @@index([organizationType, name])
+  dispatches Dispatch[]
+}
+
+model RescueOperation {
+  id            String @id @default(uuid()) @db.Uuid
+  operationCode String @unique
+  title         String
+  description   String
+  areaId        String @db.Uuid
+  priority      OperationPriority
+  status        OperationStatus @default(PLANNED)
+  createdById   String @db.Uuid
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  area          Area @relation(fields: [areaId], references: [id])
+  createdBy     User @relation(fields: [createdById], references: [id])
+  requests      ResourceRequest[]
+  allocations   Allocation[]
+  teams         OperationTeam[]
+
+  @@index([areaId, status])
+  @@index([createdAt, id])
+  dispatches Dispatch[]
+  citizenRequests CitizenRescueRequest[]
+  rescueClusters RescueCluster[]
+}
+
+model OperationTeam {
+  id            String @id @default(uuid()) @db.Uuid
+  operationId  String @db.Uuid
+  rescueTeamId  String @db.Uuid
+  isActive      Boolean @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  operation     RescueOperation @relation(fields: [operationId], references: [id])
+  rescueTeam    RescueTeam @relation(fields: [rescueTeamId], references: [id])
+
+  @@unique([operationId, rescueTeamId])
+  @@index([rescueTeamId, isActive])
+}
+
+model ResourceRequest {
+  id             String @id @default(uuid()) @db.Uuid
+  operationId    String @db.Uuid
+  resourceId     String @db.Uuid
+  requestedQty   Int
+  fulfilledQty   Int @default(0)
+  status         ResourceRequestStatus @default(PENDING)
+  requestedById  String @db.Uuid
+  notes          String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  operation      RescueOperation @relation(fields: [operationId], references: [id])
+  resource       Resource @relation(fields: [resourceId], references: [id])
+  requestedBy    User @relation(fields: [requestedById], references: [id])
+  items          AllocationItem[]
+
+  @@index([operationId, createdAt])
+  @@index([resourceId, status])
+  dispatchedQty Int?
+}
+
+model Allocation {
+  id                String @id @default(uuid()) @db.Uuid
+  allocationCode    String @unique
+  operationId       String @db.Uuid
+  rescueTeamId      String @db.Uuid
+  status            AllocationStatus @default(RESERVED)
+  allocatedById     String @db.Uuid
+  coordinationNotes String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  operation         RescueOperation @relation(fields: [operationId], references: [id])
+  rescueTeam        RescueTeam @relation(fields: [rescueTeamId], references: [id])
+  allocatedBy       User @relation(fields: [allocatedById], references: [id])
+  items             AllocationItem[]
+  events            AllocationEvent[]
+
+  @@index([operationId, status, createdAt])
+  @@index([rescueTeamId, status])
+  @@index([createdAt, id])
+  dispatches Dispatch[]
+}
+
+model AllocationItem {
+  id                  String @id @default(uuid()) @db.Uuid
+  allocationId        String @db.Uuid
+  resourceRequestId   String? @db.Uuid
+  resourceId          String @db.Uuid
+  inventoryLocationId String @db.Uuid
+  inventoryBatchId    String? @db.Uuid
+  quantity            Int
+  releasedQty         Int @default(0)
+  createdAt           DateTime @default(now())
+  allocation          Allocation @relation(fields: [allocationId], references: [id])
+  resourceRequest     ResourceRequest? @relation(fields: [resourceRequestId], references: [id])
+  resource            Resource @relation(fields: [resourceId], references: [id])
+  inventoryLocation   InventoryLocation @relation(fields: [inventoryLocationId], references: [id])
+  inventoryBatch      InventoryBatch? @relation(fields: [inventoryBatchId], references: [id])
+
+  @@index([allocationId])
+  @@index([resourceRequestId])
+  @@index([resourceId, allocationId])
+  dispatchedQty Int?
+  dispatchItems DispatchItem[]
+}
+
+model AllocationEvent {
+  id           String @id @default(uuid()) @db.Uuid
+  allocationId String @db.Uuid
+  actorId      String @db.Uuid
+  eventType    AllocationEventType
+  metadata     Json
+  createdAt    DateTime @default(now())
+  allocation   Allocation @relation(fields: [allocationId], references: [id])
+  actor        User @relation(fields: [actorId], references: [id])
+
+  @@index([allocationId, createdAt, id])
+}
+
+model AllocationMutation {
+  id             String @id @default(uuid()) @db.Uuid
+  actorId        String @db.Uuid
+  idempotencyKey String
+  requestHash    String
+  result         Json
+  createdAt      DateTime @default(now())
+  actor          User @relation(fields: [actorId], references: [id])
+
+  @@unique([actorId, idempotencyKey])
+}
+
+enum DispatchStatus {
+  PREPARING
+  IN_TRANSIT
+  PARTIALLY_VERIFIED
+  VERIFIED
+  DISCREPANCY_REPORTED
+  CANCELLED
+}
+
+enum DeliveryVerificationStatus {
+  VERIFIED
+  PARTIAL
+  DISCREPANCY
+  REJECTED
+}
+
+enum DiscrepancyType {
+  SHORTAGE
+  EXCESS
+  DAMAGED
+  WRONG_RESOURCE
+  OTHER
+}
+
+enum DiscrepancyStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  ESCALATED
+}
+
+enum DispatchEventType {
+  DISPATCH_CREATED
+  DISPATCH_SENT
+  DISPATCH_CANCELLED
+  DELIVERY_VERIFIED
+  PARTIAL_DELIVERY
+  SHORTAGE_REPORTED
+  DAMAGE_REPORTED
+  EXCESS_REPORTED
+  ISSUE_REPORTED
+  DISCREPANCY_REVIEWED
+  DISCREPANCY_ESCALATED
+  REVERIFICATION_REQUESTED
+  DISCREPANCY_RESOLVED
+}
+
+model Dispatch {
+  id                String @id @default(uuid()) @db.Uuid
+  dispatchCode      String @unique
+  allocationId      String @db.Uuid
+  operationId       String @db.Uuid
+  rescueTeamId      String @db.Uuid
+  destinationAreaId String @db.Uuid
+  status            DispatchStatus @default(PREPARING)
+  createdById       String @db.Uuid
+  dispatchedById    String? @db.Uuid
+  dispatchedAt      DateTime?
+  coordinationNotes String
+  version           Int @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  allocation        Allocation @relation(fields: [allocationId], references: [id])
+  operation         RescueOperation @relation(fields: [operationId], references: [id])
+  rescueTeam        RescueTeam @relation(fields: [rescueTeamId], references: [id])
+  destinationArea   Area @relation(fields: [destinationAreaId], references: [id])
+  createdBy         User @relation("DispatchCreator", fields: [createdById], references: [id])
+  dispatchedBy      User? @relation("DispatchSender", fields: [dispatchedById], references: [id])
+  items             DispatchItem[]
+  verifications     DeliveryVerification[]
+  discrepancies     DeliveryDiscrepancy[]
+  evidence          DeliveryEvidence[]
+  events            DispatchEvent[]
+
+  @@index([allocationId, status])
+  @@index([destinationAreaId, status, createdAt])
+  @@index([operationId, status])
+  @@index([rescueTeamId, createdAt])
+  @@index([createdAt, id])
+}
+
+model DispatchItem {
+  id                  String @id @default(uuid()) @db.Uuid
+  dispatchId          String @db.Uuid
+  allocationItemId    String @db.Uuid
+  resourceId          String @db.Uuid
+  inventoryLocationId String @db.Uuid
+  inventoryBatchId    String? @db.Uuid
+  expectedQty         Int
+  verifiedReceivedQty Int @default(0)
+  damagedReceivedQty  Int @default(0)
+  unresolvedQty       Int @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  dispatch            Dispatch @relation(fields: [dispatchId], references: [id])
+  allocationItem      AllocationItem @relation(fields: [allocationItemId], references: [id])
+  resource            Resource @relation(fields: [resourceId], references: [id])
+  inventoryLocation   InventoryLocation @relation(fields: [inventoryLocationId], references: [id])
+  inventoryBatch      InventoryBatch? @relation(fields: [inventoryBatchId], references: [id])
+  verificationItems   DeliveryVerificationItem[]
+  discrepancies       DeliveryDiscrepancy[]
+
+  @@unique([dispatchId, allocationItemId])
+  @@index([allocationItemId])
+  @@index([resourceId, dispatchId])
+}
+
+model DeliveryVerification {
+  id          String @id @default(uuid()) @db.Uuid
+  dispatchId  String @db.Uuid
+  officerId   String @db.Uuid
+  areaId      String @db.Uuid
+  status      DeliveryVerificationStatus
+  remarks     String
+  observedAt  DateTime
+  verifiedAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+  dispatch    Dispatch @relation(fields: [dispatchId], references: [id])
+  officer     User @relation(fields: [officerId], references: [id])
+  area        Area @relation(fields: [areaId], references: [id])
+  items       DeliveryVerificationItem[]
+  evidence    DeliveryEvidence[]
+  discrepancies DeliveryDiscrepancy[]
+
+  @@index([dispatchId, createdAt, id])
+  @@index([officerId, createdAt])
+}
+
+model DeliveryVerificationItem {
+  id             String @id @default(uuid()) @db.Uuid
+  verificationId String @db.Uuid
+  dispatchItemId String @db.Uuid
+  receivedQty    Int
+  damagedQty     Int
+  creditedQty    Int
+  missingQty     Int
+  excessQty      Int
+  remarks        String
+  verification   DeliveryVerification @relation(fields: [verificationId], references: [id])
+  dispatchItem   DispatchItem @relation(fields: [dispatchItemId], references: [id])
+
+  @@unique([verificationId, dispatchItemId])
+  @@index([dispatchItemId])
+}
+
+model DeliveryEvidence {
+  id             String @id @default(uuid()) @db.Uuid
+  dispatchId     String @db.Uuid
+  verificationId String? @db.Uuid
+  fileKey        String @unique
+  fileName       String
+  mimeType       String
+  fileSize       Int
+  uploadedById   String @db.Uuid
+  createdAt      DateTime @default(now())
+  dispatch       Dispatch @relation(fields: [dispatchId], references: [id])
+  verification   DeliveryVerification? @relation(fields: [verificationId], references: [id])
+  uploadedBy     User @relation(fields: [uploadedById], references: [id])
+
+  @@index([verificationId])
+  @@index([dispatchId, uploadedById])
+}
+
+model DeliveryDiscrepancy {
+  id               String @id @default(uuid()) @db.Uuid
+  dispatchId       String @db.Uuid
+  dispatchItemId   String @db.Uuid
+  verificationId   String @db.Uuid
+  discrepancyType  DiscrepancyType
+  reportedQty      Int
+  remainingQty     Int
+  status           DiscrepancyStatus @default(OPEN)
+  reportedById     String @db.Uuid
+  reviewedById     String? @db.Uuid
+  resolutionNotes  String?
+  resolutionAction String?
+  createdAt        DateTime @default(now())
+  resolvedAt       DateTime?
+  dispatch         Dispatch @relation(fields: [dispatchId], references: [id])
+  dispatchItem     DispatchItem @relation(fields: [dispatchItemId], references: [id])
+  verification     DeliveryVerification @relation(fields: [verificationId], references: [id])
+  reportedBy       User @relation("DiscrepancyReporter", fields: [reportedById], references: [id])
+  reviewedBy       User? @relation("DiscrepancyReviewer", fields: [reviewedById], references: [id])
+
+  @@index([dispatchId, status])
+  @@index([dispatchItemId, discrepancyType, status])
+  @@index([createdAt, id])
+}
+
+model DispatchEvent {
+  id         String @id @default(uuid()) @db.Uuid
+  dispatchId String @db.Uuid
+  actorId    String @db.Uuid
+  eventType  DispatchEventType
+  metadata   Json
+  createdAt  DateTime @default(now())
+  dispatch   Dispatch @relation(fields: [dispatchId], references: [id])
+  actor      User @relation(fields: [actorId], references: [id])
+
+  @@index([dispatchId, createdAt, id])
+  @@index([eventType, createdAt])
+}
+
+model DispatchMutation {
+  id             String @id @default(uuid()) @db.Uuid
+  actorId        String @db.Uuid
+  idempotencyKey String
+  requestHash    String
+  result         Json
+  createdAt      DateTime @default(now())
+  actor          User @relation(fields: [actorId], references: [id])
+
+  @@unique([actorId, idempotencyKey])
+}
+
+enum PublicBulletinKind {
+  ALERT
+  UPDATE
+  CAMP
+  CONTACT
+  SAFETY
+  SUPPORT
+  STATISTIC
+}
+
+model PublicBulletin {
+  id          String             @id @default(uuid()) @db.Uuid
+  kind        PublicBulletinKind
+  title       String
+  details     String
+  district    String
+  source      String
+  phone       String?
+  value       Int?
+  expiresAt   DateTime?
+  publishedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([kind, publishedAt])
+}
+
+model OfficialFloodFeed {
+  id              String    @id
+  documents       Json
+  messages        Json
+  lastSuccessAt   DateTime?
+  lastFailureAt   DateTime?
+  leaseToken      String?
+  leaseExpiresAt  DateTime?
+}
+
+enum CitizenEmergencyCategory {
+  TRAPPED_BY_FLOOD
+  MEDICAL_EMERGENCY
+  EVACUATION_NEEDED
+  FOOD_WATER_SHORTAGE
+  INFRASTRUCTURE_COLLAPSE
+  MISSING_PERSONS
+}
+
+enum CitizenUrgencyLevel {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum WaterAccessLevel {
+  ROOFTOP_ONLY
+  WAIST_DEEP
+  ROAD_BLOCKED
+  ACCESSIBLE_BY_BOAT
+  UNKNOWN
+}
+
+enum CitizenRequestStatus {
+  SUBMITTED
+  CLUSTERED
+  TEAM_ASSIGNED
+  RESCUE_IN_PROGRESS
+  RESCUED
+  CLOSED
+}
+
+enum RescueClusterStatus {
+  OPEN
+  PLANNING
+  DISPATCHED
+  RESOLVED
+}
+
+model RescueCluster {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  clusterCode          String                   @unique
+  title                String
+  district             String
+  centroidLat          Float
+  centroidLng          Float
+  radiusKm             Float
+  spreadKm             Float                    @default(0.5)
+  requestCount         Int
+  totalPeople          Int
+  vulnerableCount      Int                      @default(0)
+  criticalCount        Int                      @default(0)
+  priorityScore        Int
+  scoreBreakdown       Json
+  dominantCategory     CitizenEmergencyCategory
+  recommendedResources Json
+  status               RescueClusterStatus      @default(OPEN)
+  areaId               String?                  @db.Uuid
+  operationId          String?                  @db.Uuid
+  notes                String                   @default("")
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+  area                 Area?                    @relation(fields: [areaId], references: [id])
+  operation            RescueOperation?         @relation(fields: [operationId], references: [id])
+  requests             CitizenRescueRequest[]
+
+  @@index([status, priorityScore])
+  @@index([district, status])
+  @@index([operationId])
+}
+
+model CitizenRescueRequest {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  trackingCode        String                   @unique
+  reporterName        String
+  reporterPhone       String
+  latitude            Float
+  longitude           Float
+  district            String
+  addressLandmark     String
+  areaId              String?                  @db.Uuid
+  category            CitizenEmergencyCategory
+  urgency             CitizenUrgencyLevel
+  waterLevel          WaterAccessLevel         @default(UNKNOWN)
+  peopleCount         Int                      @default(1)
+  vulnerableCount     Int                      @default(0)
+  medicalNeeds        String                   @default("")
+  description         String
+  needsBoat           Boolean                  @default(false)
+  needsMedical        Boolean                  @default(false)
+  needsFoodWater      Boolean                  @default(false)
+  status              CitizenRequestStatus     @default(SUBMITTED)
+  clusterId           String?                  @db.Uuid
+  assignedOperationId String?                  @db.Uuid
+  statusNotes         String                   @default("")
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  area                Area?                    @relation(fields: [areaId], references: [id])
+  cluster             RescueCluster?           @relation(fields: [clusterId], references: [id])
+  assignedOperation   RescueOperation?         @relation(fields: [assignedOperationId], references: [id])
+  events              CitizenRequestEvent[]
+
+  @@index([status, createdAt])
+  @@index([district, status])
+  @@index([clusterId])
+  @@index([latitude, longitude])
+}
+
+model CitizenRequestEvent {
+  id        String               @id @default(uuid()) @db.Uuid
+  requestId String               @db.Uuid
+  status    CitizenRequestStatus
+  note      String
+  actorId   String?              @db.Uuid
+  createdAt DateTime             @default(now())
+  request   CitizenRescueRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor     User?                @relation(fields: [actorId], references: [id])
+
+  @@index([requestId, createdAt])
+}
