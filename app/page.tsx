@@ -12,20 +12,12 @@ import { ThemeToggle } from "@/components/layout/controls";
 import { SectionHead } from "@/components/section-head";
 import { Brand } from "@/components/shared";
 import { Button } from "@/components/ui/button";
-import {
-  CivicTopChrome,
-  type TickerItem,
-} from "@/components/civic/civic-top-chrome";
 import { FloodPreparednessSection } from "@/components/civic/flood-preparedness";
 import {
   PublicResources,
   PublicSituation,
 } from "@/features/public-information/public-feed";
 import { CitizenRescueHub } from "@/features/public-rescue/citizen-portal";
-import {
-  RIVER_GAUGE_STATIONS,
-  riverGaugeStatus,
-} from "@/lib/rescue/river-gauges";
 import { publishedBulletins } from "@/services/public-information";
 import { publicRescueDemandOverview } from "@/services/rescue-demand";
 import "./landing.css";
@@ -40,21 +32,21 @@ export const metadata: Metadata = {
 
 const workflow = [
   {
-    title: "1. Citizen SOS Intake",
+    title: "Save your tracking code",
     description:
-      "Affected citizens submit their location pin, stranded headcount, water depth, and medical needs to receive an instant tracking code.",
+      "You’ll get a code when your request is saved. Keep it handy so you can check back.",
     icon: ShieldAlert,
   },
   {
-    title: "2. Spatial Demand Clustering",
+    title: "Your area is reviewed",
     description:
-      "Nearby requests are grouped into weighted priority clusters so coordinators identify high-need zones and resource gaps immediately.",
+      "Coordinators can see nearby requests together and plan which teams and supplies are needed.",
     icon: MapPinned,
   },
   {
-    title: "3. Coordinated Resource Deployment",
+    title: "Check for updates",
     description:
-      "Operators match nearest available rescue teams and depot stock to each cluster, track handovers, and confirm field deliveries.",
+      "Open “Track a request” with your code to see the latest update from the response team.",
     icon: ClipboardCheck,
   },
 ];
@@ -98,151 +90,45 @@ export default async function Home({
 
   const serializedDemand = JSON.parse(JSON.stringify(demandOverview));
 
-  const tickerItems: TickerItem[] = [
-    ...(demandOverview.summary.activeRequests > 0
-      ? [
-          {
-            id: "sos-summary",
-            severity: "CRITICAL" as const,
-            label: "ACTIVE SOS",
-            text: `${demandOverview.summary.activeRequests} SOS requests (${demandOverview.summary.peopleAwaitingRescue} stranded across ${demandOverview.summary.activeClusters} clusters) · ${demandOverview.summary.rescuedCount} rescued.`,
-          },
-        ]
-      : []),
-    ...RIVER_GAUGE_STATIONS.filter((station) => riverGaugeStatus(station) !== "NORMAL").map(
-      (station) => ({
-        id: `gauge-${station.id}`,
-        severity: (riverGaugeStatus(station) === "DANGER" ? "CRITICAL" : "WARNING") as
-          | "CRITICAL"
-          | "WARNING",
-        label: `${riverGaugeStatus(station)} GAUGE`,
-        text: `${station.riverName} @ ${station.stationName}: ${station.currentLevelM.toFixed(2)}m (${station.trend}, danger mark ${station.dangerLevelM.toFixed(2)}m).`,
-      }),
-    ),
-    ...(entries ?? []).slice(0, 3).map((item) => ({
-      id: `bulletin-${item.id}`,
-      severity: (item.kind === "UPDATE" ? "WARNING" : "INFO") as
-        | "CRITICAL"
-        | "WARNING"
-        | "INFO",
-      label: item.district || item.kind,
-      text: `${item.title} — ${item.details}`,
-    })),
-    {
-      id: "helpline-static",
-      severity: "INFO" as const,
-      label: "24X7 CONTROL",
-      text: "National Emergency 112 · State Flood Control Room 1070 · NDRF / SDRF Dispatch Active.",
-    },
-  ];
-
   return (
     <div className="landing-page">
-      <CivicTopChrome items={tickerItems} />
-      <div className="gov-utility-bar">
-        <div className="gov-utility-inner">
-          <span>
-            PUBLIC EMERGENCY MANAGEMENT PORTAL · FLOOD &amp; DISASTER RESPONSE
-          </span>
-          <span>
-            <PhoneCall size={13} aria-hidden="true" /> Emergency Helpline: 112 /
-            1070
-          </span>
+      <div className="help-line">
+        <div className="help-line-inner">
+          <a href="tel:112"><PhoneCall size={15} aria-hidden="true" /> Emergency <strong>112</strong></a>
+          <a href="tel:1070">State disaster helpline <strong>1070</strong></a>
         </div>
       </div>
-
       <header className="landing-header">
         <div className="landing-header-inner">
           <Brand />
           <nav className="landing-nav" aria-label="Landing page">
-            <a href="#rescue-portal">Request rescue</a>
             <a href="#current-situation">Flood updates</a>
-            <a href="#public-resources">Relief camps</a>
+            <a href="#relief-camps">Relief camps</a>
             <a href="#preparedness-protocol">Safety guide</a>
+          </nav>
+          <div className="resident-header-tools">
             <Link href="/login" className="landing-header-sign-in">
               Official sign-in
             </Link>
             <ThemeToggle />
-          </nav>
+          </div>
         </div>
       </header>
 
       <main id="main-content" className="landing-content">
-        <section className="gov-hero" aria-labelledby="landing-title">
-          <figure
-            className="gov-hero-media"
-            style={{ position: "absolute" }}
-          >
-            <Image
-              src="/urban-flood-response.jpg"
-              alt="Floodwater covering a city street and partially submerging cars"
-              fill
-              loading="eager"
-              sizes="(min-width: 1280px) 1248px, 100vw"
-            />
-            <figcaption>
-              <span>
-                Representative flood photograph ·{" "}
-                <a
-                  href="https://unsplash.com/license"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Unsplash
-                </a>
-              </span>
-            </figcaption>
-          </figure>
-          <div className="gov-hero-shade" aria-hidden="true" />
-          <div className="gov-hero-content">
-            <div className="gov-hero-copy">
-              <span className="civic-kicker">
-                PUBLIC FLOOD RESPONSE · RESQGRID
-              </span>
-              <h1 id="landing-title">
-                When the water rises, every minute matters.
-              </h1>
-              <p>
-                Share your location, request rescue support, and follow your
-                report as local teams coordinate the response. Find official
-                flood alerts and relief resources in one place.
-              </p>
-              <div className="landing-actions">
-                <Button asChild className="button-emergency">
-                  <a href="#rescue-portal">
-                    <ShieldAlert size={16} aria-hidden="true" />
-                    Request rescue
-                  </a>
-                </Button>
-                <Button asChild variant="outline">
-                  <a href="#current-situation">Check flood alerts</a>
-                </Button>
-              </div>
+        <section className="resident-intro" aria-labelledby="landing-title">
+          <div className="resident-intro-copy">
+            <h1 id="landing-title">Help during <br />a flood<span aria-hidden="true">.</span></h1>
+            <p>Request help for yourself or someone nearby. If anyone is in immediate danger, <a href="tel:112">call 112</a>.</p>
+            <div className="resident-actions">
+              <Button asChild className="button-emergency"><a href="#request-help">Request rescue <ArrowUpRight size={18} aria-hidden="true" /></a></Button>
+              <a className="track-link" href="#track-request">Track a request <span aria-hidden="true">→</span></a>
             </div>
-            <aside className="landing-emergency-panel" aria-label="Emergency contacts">
-              <span className="landing-emergency-kicker">
-                IF YOU ARE IN IMMEDIATE DANGER
-              </span>
-              <h2>Call for help first.</h2>
-              <p>
-                Rescue requests are not a replacement for emergency services.
-              </p>
-              <div className="landing-emergency-numbers">
-                <a href="tel:112">
-                  <span>Emergency response</span>
-                  <strong>112</strong>
-                </a>
-                <a href="tel:1070">
-                  <span>State disaster helpline</span>
-                  <strong>1070</strong>
-                </a>
-              </div>
-              <a className="landing-emergency-request" href="#rescue-portal">
-                Or submit a rescue request
-                <ArrowUpRight size={15} aria-hidden="true" />
-              </a>
-            </aside>
           </div>
+          <figure className="resident-photo">
+            <Image src="/urban-flood-response.jpg" alt="Cars partially submerged on a flooded street" fill loading="eager" sizes="(max-width: 680px) 100vw, 48vw" />
+            <figcaption>Illustrative photograph · <a href="https://unsplash.com/license">Unsplash</a></figcaption>
+          </figure>
         </section>
 
         <CitizenRescueHub initialDemand={serializedDemand} />
@@ -263,7 +149,7 @@ export default async function Home({
           aria-labelledby="workflow-title"
         >
           <SectionHead
-            title="How emergency coordination works"
+            title="After you request help"
             id="workflow-title"
           />
           <ol className="landing-steps">

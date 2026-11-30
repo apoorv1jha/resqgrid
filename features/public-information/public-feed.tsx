@@ -258,10 +258,10 @@ export function PublicResources({ entries }: { entries: Bulletin[] | null }) {
         >
           <div className="public-section-title">
             <CircleHelp size={21} aria-hidden="true" />
-            <h2 id="about-floodops-title">About FloodOps</h2>
+            <h2 id="about-floodops-title">About ResQGrid</h2>
           </div>
           <p className="public-copy">
-            FloodOps helps local response teams coordinate operations, supplies,
+            ResQGrid helps local response teams coordinate operations, supplies,
             and field deliveries. Authorized staff publish district information
             on this page.
           </p>

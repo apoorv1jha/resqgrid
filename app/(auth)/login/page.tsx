@@ -34,28 +34,11 @@ export default async function LoginPage() {
       </header>
       <main id="main-content" className="sign-in-content">
         <section className="sign-in-intro" aria-labelledby="sign-in-title">
-          <span className="civic-kicker">AUTHORIZED EMERGENCY PERSONNEL</span>
-          <h1 id="sign-in-title">
-            Emergency Operations &amp; Resource Command
-          </h1>
-          <p>
-            Sign in to triage clustered citizen rescue requests, assign NDRF/SDRF
-            teams, reserve relief stock, and verify field deliveries.
-          </p>
-          <ul className="sign-in-role-list">
-            <li>
-              <strong>Administrators:</strong> Manage staff accounts, depots,
-              stock receipts, and audit records.
-            </li>
-            <li>
-              <strong>Authorities:</strong> Triage demand clusters, plan rescue
-              operations, reserve inventory, and dispatch teams.
-            </li>
-            <li>
-              <strong>Ground Officers:</strong> Inspect assigned sectors, update
-              field rescues, and verify supply deliveries.
-            </li>
-          </ul>
+          <h1 id="sign-in-title">Response team workspace</h1>
+          <p>Review requests from residents, coordinate teams and check supplies for your area.</p>
+          <Link href="/#request-help" className="public-phone">
+            Need help yourself? Request rescue <ArrowUpRight size={15} aria-hidden="true" />
+          </Link>
         </section>
         <section
           className="sign-in-card"
@@ -70,9 +53,7 @@ export default async function LoginPage() {
           </div>
           <LoginForm />
           <p className="login-help">
-            No public staff sign-up. Ask your platform administrator to create
-            your account. Residents can submit an SOS from the public portal
-            without signing in.
+            Need a staff account? Contact your ResQGrid administrator.
           </p>
           {process.env.NODE_ENV === "development" && (
             <p className="login-help">

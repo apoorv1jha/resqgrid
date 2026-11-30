@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -136,6 +136,22 @@ export function CitizenRescueHub({
 }) {
   const [demand, setDemand] = useState<PublicDemandSummary>(initialDemand);
   const [activeTab, setActiveTab] = useState<"submit" | "track" | "map">("submit");
+
+  useEffect(() => {
+    function followLink() {
+      if (window.location.hash === "#track-request") setActiveTab("track");
+      if (window.location.hash === "#request-help") setActiveTab("submit");
+    }
+    followLink();
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, []);
+
+  function showTab(tab: "submit" | "track" | "map") {
+    setActiveTab(tab);
+    const anchor = { submit: "request-help", track: "track-request", map: "rescue-portal" }[tab];
+    window.history.replaceState(window.history.state, "", `#${anchor}`);
+  }
 
   // Form state
   const [reporterName, setReporterName] = useState("");
@@ -301,41 +317,12 @@ export function CitizenRescueHub({
       id="rescue-portal"
       aria-labelledby="rescue-portal-title"
     >
-      {/* Live Situation KPIs */}
-      <div className="civic-kpi-strip" aria-label="Live rescue demand overview">
-        <div className="civic-kpi-card">
-          <span className="civic-kpi-label">Active SOS requests</span>
-          <strong className="civic-kpi-value">{demand.summary.activeRequests}</strong>
-          <small>Verified intake queue</small>
-        </div>
-        <div className="civic-kpi-card">
-          <span className="civic-kpi-label">People awaiting rescue</span>
-          <strong className="civic-kpi-value">
-            {demand.summary.peopleAwaitingRescue}
-          </strong>
-          <small>
-            {demand.summary.vulnerableAwaitingRescue} vulnerable (children / elderly / medical)
-          </small>
-        </div>
-        <div className="civic-kpi-card">
-          <span className="civic-kpi-label">Spatial demand clusters</span>
-          <strong className="civic-kpi-value">{demand.summary.activeClusters}</strong>
-          <small>Grouped within 1.5 km triage zones</small>
-        </div>
-        <div className="civic-kpi-card is-positive">
-          <span className="civic-kpi-label">Requests resolved</span>
-          <strong className="civic-kpi-value">{demand.summary.rescuedCount}</strong>
-          <small>Confirmed safe / evacuated</small>
-        </div>
-      </div>
-
       {/* Mode Tabs */}
       <div className="civic-hub-panel">
         <div className="civic-hub-header">
           <div>
-            <span className="civic-kicker">CITIZEN EMERGENCY ASSISTANCE</span>
             <h2 id="rescue-portal-title">
-              Submit Rescue Request, Track Status &amp; View Demand Map
+              Rescue desk
             </h2>
           </div>
           <div className="civic-tabs" role="tablist" aria-label="Citizen portal views">
@@ -344,30 +331,31 @@ export function CitizenRescueHub({
               role="tab"
               aria-selected={activeTab === "submit"}
               className={`civic-tab ${activeTab === "submit" ? "is-active" : ""}`}
-              onClick={() => setActiveTab("submit")}
+              id="request-help" onClick={() => showTab("submit")}
             >
               <ShieldAlert size={16} aria-hidden="true" />
-              Request Rescue (SOS)
+              Request help
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "track"}
               className={`civic-tab ${activeTab === "track" ? "is-active" : ""}`}
-              onClick={() => setActiveTab("track")}
+              aria-label="Track Request Status"
+              id="track-request" onClick={() => showTab("track")}
             >
               <Search size={16} aria-hidden="true" />
-              Track Request Status
+              Track status
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "map"}
               className={`civic-tab ${activeTab === "map" ? "is-active" : ""}`}
-              onClick={() => setActiveTab("map")}
+              onClick={() => showTab("map")}
             >
               <MapPin size={16} aria-hidden="true" />
-              Public Demand Map ({demand.clusters.length})
+              Rescue map ({demand.clusters.length})
             </button>
           </div>
         </div>
@@ -383,8 +371,7 @@ export function CitizenRescueHub({
                     <div>
                       <h3>Rescue Request Registered</h3>
                       <p>
-                        Your request has been logged, geolocated, and grouped into
-                        the regional dispatch queue.
+                        Your request is saved. Keep this code to check for updates.
                       </p>
                     </div>
                   </div>
@@ -433,7 +420,7 @@ export function CitizenRescueHub({
                     <Button
                       type="button"
                       onClick={() => {
-                        setActiveTab("track");
+                        showTab("track");
                         void runTrackLookup(receipt.trackingCode);
                       }}
                     >
@@ -458,9 +445,7 @@ export function CitizenRescueHub({
                   <div className="civic-form-notice">
                     <AlertTriangle size={16} aria-hidden="true" />
                     <span>
-                      For immediate life-threatening emergencies, also dial{" "}
-                      <strong>112</strong> or State Disaster Helpline{" "}
-                      <strong>1070</strong>.
+                      In immediate danger? <a className="track-link-inline" href="tel:112">Call 112</a>.
                     </span>
                   </div>
 
@@ -702,10 +687,9 @@ export function CitizenRescueHub({
             <div className="civic-picker-column">
               <div className="civic-picker-head">
                 <div>
-                  <h3>Pin Exact Location</h3>
+                  <h3>Where is help needed?</h3>
                   <p>
-                    Click the map to place your rescue pin. Existing regional demand
-                    clusters are shown for context.
+                    Tap the map to mark the location where help is needed.
                   </p>
                 </div>
                 <span className="civic-coord-pill">
@@ -838,7 +822,7 @@ export function CitizenRescueHub({
                   )}
 
                 <div className="civic-timeline">
-                  <h4>Dispatch &amp; Response Log</h4>
+                  <h4>Updates from the response team</h4>
                   <ul>
                     {trackResult.events.map((ev) => (
                       <li key={ev.id}>
@@ -861,6 +845,35 @@ export function CitizenRescueHub({
 
         {/* TAB 3: PUBLIC ANONYMIZED DEMAND MAP */}
         {activeTab === "map" && (
+          <>
+      {/* Live Situation KPIs */}
+      <div className="civic-kpi-strip" aria-label="Live rescue demand overview">
+        <div className="civic-kpi-card">
+          <span className="civic-kpi-label">Active SOS requests</span>
+          <strong className="civic-kpi-value">{demand.summary.activeRequests}</strong>
+          <small>Requests received</small>
+        </div>
+        <div className="civic-kpi-card">
+          <span className="civic-kpi-label">People awaiting rescue</span>
+          <strong className="civic-kpi-value">
+            {demand.summary.peopleAwaitingRescue}
+          </strong>
+          <small>
+            {demand.summary.vulnerableAwaitingRescue} vulnerable (children / elderly / medical)
+          </small>
+        </div>
+        <div className="civic-kpi-card">
+          <span className="civic-kpi-label">Groups of nearby requests</span>
+          <strong className="civic-kpi-value">{demand.summary.activeClusters}</strong>
+          <small>Grouped for coordination</small>
+        </div>
+        <div className="civic-kpi-card is-positive">
+          <span className="civic-kpi-label">Requests resolved</span>
+          <strong className="civic-kpi-value">{demand.summary.rescuedCount}</strong>
+          <small>Confirmed safe / evacuated</small>
+        </div>
+      </div>
+
           <div className="civic-public-map-grid">
             <RescueGisMap
               mode="public"
@@ -924,6 +937,7 @@ export function CitizenRescueHub({
               )}
             </aside>
           </div>
+          </>
         )}
       </div>
     </section>
