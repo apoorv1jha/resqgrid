@@ -1,5 +1,4 @@
 import {
-  Droplets,
   Gauge,
   HeartPulse,
   Home,
@@ -11,8 +10,7 @@ import {
 const STAGES = [
   {
     code: "STAGE 01",
-    phase: "Pre-Flood Readiness",
-    title: "Before Water Rises: Household & Document Prep",
+    title: "Before flooding",
     accent: "stage-prep",
     cards: [
       {
@@ -46,13 +44,12 @@ const STAGES = [
   },
   {
     code: "STAGE 02",
-    phase: "Active Emergency",
-    title: "During Flooding: Verified SOS & Evacuation Protocol",
+    title: "During a flood",
     accent: "stage-sos",
     cards: [
       {
         icon: LifeBuoy,
-        title: "Use GPS Pinning in Citizen SOS",
+        title: "Share your location",
         points: [
           "Tap Use My GPS or place a pin on the map even when road names are submerged.",
           "Report exact headcount, infants, elderly, or wheelchair medical assistance needs.",
@@ -61,7 +58,7 @@ const STAGES = [
       },
       {
         icon: PhoneCall,
-        title: "Priority Helpline Escalation",
+        title: "Getting emergency help",
         points: [
           "Call Unified Emergency Response 112 or State Control Room 1070 for immediate danger.",
           "Do not walk or drive across fast-flowing water deeper than 15 cm (6 inches).",
@@ -89,25 +86,13 @@ export function FloodPreparednessSection() {
       aria-labelledby="preparedness-title"
     >
       <div className="section-head">
-        <div>
-          <span className="civic-kicker">CITIZEN SAFETY PROTOCOL · NDMA / SDMA ADVISORY</span>
-          <h2 id="preparedness-title">
-            Flood preparedness &amp; emergency response guide
-          </h2>
-        </div>
-        <span className="civic-prep-helpline">
-          <Droplets size={15} aria-hidden="true" />
-          24x7 Control Desk: 112 / 1070
-        </span>
+        <h2 id="preparedness-title">Flood safety guide</h2>
       </div>
 
       <div className="civic-stage-stack">
         {STAGES.map((stage) => (
           <div key={stage.code} className={`civic-stage-block ${stage.accent}`}>
             <div className="civic-stage-header">
-              <span className="civic-stage-badge">
-                {stage.code} · {stage.phase}
-              </span>
               <h3>{stage.title}</h3>
             </div>
             <div className="civic-prep-grid">
