@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma, OperationStatus } from "@prisma/client";
-import { randomUUID } from "node:crypto";
+import { newCode } from "@/lib/operation-code";
+export { newCode };
 import { AppError } from "@/lib/errors";
 import { inventoryId } from "@/validators/inventory";
 import {
@@ -20,10 +21,6 @@ import { unfinishedDispatches } from "./delivery-transactions";
 export const openOperations = ["PLANNED", "ACTIVE", "ON_HOLD"] as const;
 export const activeAllocations = ["RESERVED", "PARTIALLY_RELEASED"] as const;
 export const reservableOperations = ["PLANNED", "ACTIVE"] as const;
-
-export function newCode(prefix: string) {
-  return `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()}`;
-}
 
 export function requireOpenOperation(
   status: OperationStatus,

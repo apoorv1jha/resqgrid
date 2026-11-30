@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -158,6 +158,7 @@ export function CitizenRescueHub({
   const [locating, setLocating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const pending = useRef<{ body: string; id: string } | null>(null);
   const [receipt, setReceipt] = useState<SubmitReceipt | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -208,27 +209,32 @@ export function CitizenRescueHub({
     setSubmitting(true);
     setSubmitError("");
     try {
+      const payload = {
+        reporterName,
+        reporterPhone,
+        latitude,
+        longitude,
+        district,
+        addressLandmark,
+        category,
+        urgency,
+        waterLevel,
+        peopleCount,
+        vulnerableCount,
+        medicalNeeds,
+        description,
+        needsBoat,
+        needsMedical,
+        needsFoodWater,
+      };
+      const body = JSON.stringify(payload);
+      if (!pending.current || pending.current.body !== body) {
+        pending.current = { body, id: crypto.randomUUID() };
+      }
       const res = await fetch("/api/public/rescue-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          reporterName,
-          reporterPhone,
-          latitude,
-          longitude,
-          district,
-          addressLandmark,
-          category,
-          urgency,
-          waterLevel,
-          peopleCount,
-          vulnerableCount,
-          medicalNeeds,
-          description,
-          needsBoat,
-          needsMedical,
-          needsFoodWater,
-        }),
+        body: JSON.stringify({ ...payload, submissionId: pending.current.id }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -408,7 +414,7 @@ export function CitizenRescueHub({
                     </div>
                     <div>
                       <dt>Status</dt>
-                      <dd>{formatLabel(receipt.status)}</dd>
+                      <dd>{receipt.status === "SUBMITTED" ? "Submitted — awaiting grouping" : formatLabel(receipt.status)}</dd>
                     </div>
                     {receipt.cluster && (
                       <>
@@ -437,6 +443,7 @@ export function CitizenRescueHub({
                       type="button"
                       variant="outline"
                       onClick={() => {
+                        pending.current = null;
                         setReceipt(null);
                         setDescription("");
                         setAddressLandmark("");
