@@ -205,6 +205,18 @@ All write actions use the existing same-origin credentials, JSON validation, and
 Quantities follow the existing fixed-point policy. Request quantities use base units, and response amounts use stored units. Incompatible quantities are reported separately by resource and unit. Ground Officer lists exclude drafts and restrict visibility to assigned destination areas. Out-of-scope details return 404.
 
 
+## SOS intake and recovery
+
+The public form reuses a submission UUID when retrying the same details. The API accepts
+`submissionId` in the JSON body. Repeating it with identical normalized fields returns
+the same tracking code. Changing the fields under the same ID returns 409.
+
+The response confirms that PostgreSQL saved the SOS. Grouping runs after the response.
+Schedule `npm run rescue:cluster` every minute as a recovery sweep for interrupted workers.
+Pending requests remain visible to authorities while they await grouping. The Needs
+attention queue shows up to 25 requests per filter and uses a 30-minute threshold for
+assigned requests without an update.
+
 ## Public flood information
 
 The landing page at `/` is available without signing in. It shows published alerts, updates, relief camps, emergency contacts, safety guidance, relief support, and public totals. Choose a district to see its entries alongside information shared across districts.

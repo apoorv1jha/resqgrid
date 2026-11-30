@@ -1,16 +1,14 @@
 import "server-only";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Prisma, type CitizenRequestStatus } from "@prisma/client";
 import { AppError } from "@/lib/errors";
 import {
-  clusterRescueRequests,
-  haversineKm,
   suggestedOperationPriority,
   type PriorityScoreBreakdown,
   type RecommendedResources,
 } from "@/lib/rescue/clustering";
 import { assertRole } from "@/lib/policy";
-import { adminWriteLock, prisma } from "@/lib/prisma";
+import { prisma } from "@/lib/prisma";
 import { inventoryId } from "@/validators/inventory";
 import {
   citizenRequestStatusUpdateSchema,
@@ -25,12 +23,9 @@ import { audit, lockedWrite } from "./locked-write";
 import { ensureTeamAssignment, newCode } from "./operations";
 import type { Actor } from "./users";
 
-type Tx = Prisma.TransactionClient;
+import { matchAreaForPoint, recomputeOpenClusters } from "@/lib/rescue/cluster-work";
+import { nextRescueStatuses } from "@/lib/rescue/status";
 
-const OPEN_REQUEST_STATUSES: CitizenRequestStatus[] = [
-  "SUBMITTED",
-  "CLUSTERED",
-];
 const ACTIVE_REQUEST_STATUSES: CitizenRequestStatus[] = [
   "SUBMITTED",
   "CLUSTERED",
@@ -50,189 +45,40 @@ function maskPhone(phone: string) {
   return `${"*".repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
 }
 
-async function matchAreaForPoint(
-  tx: Tx,
-  district: string,
-  latitude: number,
-  longitude: number,
-) {
-  const areas = await tx.area.findMany({
-    select: { id: true, name: true, district: true, latitude: true, longitude: true },
-  });
-  const byDistrict = areas.find(
-    (area) => area.district.toLowerCase() === district.toLowerCase(),
-  );
-  if (byDistrict) return byDistrict.id;
-
-  let closest: { id: string; distance: number } | null = null;
-  for (const area of areas) {
-    if (area.latitude == null || area.longitude == null) continue;
-    const distance = haversineKm(
-      { latitude, longitude },
-      { latitude: area.latitude, longitude: area.longitude },
-    );
-    if (distance <= 35 && (!closest || distance < closest.distance)) {
-      closest = { id: area.id, distance };
-    }
-  }
-  return closest?.id ?? null;
-}
-
-/**
- * Re-clusters all unassigned active citizen requests (`SUBMITTED` / `CLUSTERED` without an operation)
- * into clean `OPEN` `RescueCluster` records inside the current transaction.
- */
-export async function recomputeOpenClusters(tx: Tx, radiusKm = 1.5) {
-  const unlinkedRequests = await tx.citizenRescueRequest.findMany({
-    where: {
-      status: { in: OPEN_REQUEST_STATUSES },
-      assignedOperationId: null,
-    },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
-
-  await tx.citizenRescueRequest.updateMany({
-    where: {
-      id: { in: unlinkedRequests.map((r) => r.id) },
-    },
-    data: { clusterId: null },
-  });
-
-  await tx.rescueCluster.deleteMany({
-    where: {
-      status: "OPEN",
-      operationId: null,
-    },
-  });
-
-  if (unlinkedRequests.length === 0) {
-    return [];
-  }
-
-  const computed = clusterRescueRequests(unlinkedRequests, radiusKm);
-  const created = [];
-
-  for (const cluster of computed) {
-    const areaId =
-      cluster.requests.find((r) => r.areaId)?.areaId ??
-      (await matchAreaForPoint(
-        tx,
-        cluster.district,
-        cluster.centroidLat,
-        cluster.centroidLng,
-      ));
-
-    const categoryLabel = cluster.dominantCategory
-      .toLowerCase()
-      .replaceAll("_", " ");
-    const title = `${cluster.district} — ${cluster.requestCount} ${
-      cluster.requestCount === 1 ? "request" : "requests"
-    } (${categoryLabel})`;
-
-    const record = await tx.rescueCluster.create({
-      data: {
-        clusterCode: newCode("CLU"),
-        title,
-        district: cluster.district,
-        centroidLat: cluster.centroidLat,
-        centroidLng: cluster.centroidLng,
-        radiusKm,
-        spreadKm: cluster.spreadKm,
-        requestCount: cluster.requestCount,
-        totalPeople: cluster.totalPeople,
-        vulnerableCount: cluster.vulnerableCount,
-        criticalCount: cluster.criticalCount,
-        priorityScore: cluster.priorityScore,
-        scoreBreakdown: cluster.scoreBreakdown as unknown as Prisma.InputJsonObject,
-        dominantCategory: cluster.dominantCategory,
-        recommendedResources:
-          cluster.recommendedResources as unknown as Prisma.InputJsonObject,
-        status: "OPEN",
-        areaId,
-      },
-    });
-
-    await tx.citizenRescueRequest.updateMany({
-      where: { id: { in: cluster.requests.map((r) => r.id) } },
-      data: { clusterId: record.id, status: "CLUSTERED" },
-    });
-
-    created.push(record);
-  }
-
-  return created;
-}
-
 export async function submitCitizenRescueRequest(input: unknown) {
-  const data = citizenRescueSubmitSchema.parse(input);
-  const trackingCode = newTrackingCode();
-
+  const { submissionId, ...data } = citizenRescueSubmitSchema.parse(input);
+  const fingerprint = createHash("sha256").update(JSON.stringify(data)).digest("hex");
+  const select = {
+    id: true, trackingCode: true, status: true, district: true, createdAt: true,
+    cluster: { select: { clusterCode: true, priorityScore: true, requestCount: true } },
+  } as const;
+  const areaId = await matchAreaForPoint(prisma, data.district, data.latitude, data.longitude);
   for (let attempt = 0; ; attempt++) {
     try {
-      return await prisma.$transaction(
-        async (tx) => {
-          await tx.securityState.upsert({
-            where: { id: adminWriteLock },
-            create: { id: adminWriteLock, revision: 1 },
-            update: { revision: { increment: 1 } },
-          });
-
-          const areaId = await matchAreaForPoint(
-            tx,
-            data.district,
-            data.latitude,
-            data.longitude,
-          );
-
-          const created = await tx.citizenRescueRequest.create({
-            data: {
-              ...data,
-              trackingCode,
-              areaId,
-              status: "SUBMITTED",
-              statusNotes:
-                "Rescue request logged by civic intake portal and queued for spatial triage.",
-              events: {
-                create: {
-                  status: "SUBMITTED",
-                  note: `SOS submitted for ${data.peopleCount} ${
-                    data.peopleCount === 1 ? "person" : "people"
-                  } at ${data.addressLandmark}, ${data.district}.`,
-                },
-              },
-            },
-          });
-
-          await recomputeOpenClusters(tx, 1.5);
-
-          const refreshed = await tx.citizenRescueRequest.findUniqueOrThrow({
-            where: { id: created.id },
-            select: {
-              id: true,
-              trackingCode: true,
-              status: true,
-              district: true,
-              createdAt: true,
-              cluster: {
-                select: {
-                  clusterCode: true,
-                  priorityScore: true,
-                  requestCount: true,
-                },
-              },
-            },
-          });
-
-          return refreshed;
+      return await prisma.citizenRescueRequest.create({
+        data: {
+          ...data, submissionId, submissionHash: submissionId ? fingerprint : null,
+          trackingCode: newTrackingCode(), areaId,
+          statusNotes: "Submitted — awaiting grouping.",
+          events: { create: { status: "SUBMITTED", note: "SOS received and queued for grouping." } },
         },
-        { timeout: 15_000 },
-      );
+        select,
+      });
     } catch (error) {
-      const retryable =
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        (error.code === "P2034" || error.code === "P2002");
-      if (!retryable || attempt >= 4) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+      if (submissionId) {
+        const existing = await prisma.citizenRescueRequest.findUnique({
+          where: { submissionId }, select: { ...select, submissionHash: true },
+        });
+        if (existing) {
+          const { submissionHash, ...receipt } = existing;
+          if (submissionHash !== fingerprint) {
+            throw new AppError(409, "SUBMISSION_CHANGED", "This submission ID already belongs to another request.");
+          }
+          return receipt;
+        }
+      }
+      if (attempt >= 4) throw error;
     }
   }
 }
@@ -387,8 +233,26 @@ export async function operatorRescueDemandData(
 
   const today = utcToday();
 
-  const [clusters, requests, areas, teams, locations, stockRows, resources] =
+  const noTeam: Prisma.CitizenRescueRequestWhereInput = { OR: [
+    { assignedOperationId: null }, { assignedOperation: { teams: { none: { isActive: true } } } },
+  ] };
+  const active = { status: { in: ACTIVE_REQUEST_STATUSES } };
+  function queueRows(filter: Prisma.CitizenRescueRequestWhereInput, order: "createdAt" | "updatedAt") {
+    return prisma.citizenRescueRequest.findMany({
+      where: { AND: [requestWhere, active, filter] },
+      orderBy: [{ [order]: "asc" }, { id: "asc" }], take: 25,
+      select: { id: true, trackingCode: true, district: true, addressLandmark: true,
+        status: true, clusterId: true, assignedOperationId: true, createdAt: true, updatedAt: true },
+    });
+  }
+  const [critical, oldest, stale, clusters, requests, areas, teams, locations, stockRows, resources] =
     await Promise.all([
+      actor.role === "AUTHORITY" ? queueRows({ ...noTeam, urgency: "CRITICAL" }, "createdAt") : [],
+      actor.role === "AUTHORITY" ? queueRows(noTeam, "createdAt") : [],
+      actor.role === "AUTHORITY" ? queueRows({
+        assignedOperation: { teams: { some: { isActive: true } } },
+        updatedAt: { lte: new Date(Date.now() - 30 * 60_000) },
+      }, "updatedAt") : [],
       prisma.rescueCluster.findMany({
         where: clusterWhere,
         orderBy: [{ priorityScore: "desc" }, { totalPeople: "desc" }],
@@ -586,6 +450,7 @@ export async function operatorRescueDemandData(
   }
 
   return {
+    attention: { critical, oldest, stale },
     clusters: clusters.map((c) => ({
       ...c,
       scoreBreakdown: c.scoreBreakdown as PriorityScoreBreakdown,
@@ -819,7 +684,7 @@ export async function createClusterDeploymentPlan(
     const nextReqStatus: CitizenRequestStatus = data.rescueTeamId
       ? "TEAM_ASSIGNED"
       : "CLUSTERED";
-    const reqIds = cluster.requests.map((r) => r.id);
+    const reqIds = cluster.requests.filter((r) => r.status === "SUBMITTED" || r.status === "CLUSTERED").map((r) => r.id);
     if (reqIds.length > 0) {
       await tx.citizenRescueRequest.updateMany({
         where: { id: { in: reqIds } },
@@ -869,11 +734,12 @@ export async function updateCitizenRequestStatus(
 ) {
   assertRole(actor.role, "AUTHORITY", "GROUND_OFFICER");
   const requestId = inventoryId.parse(rawRequestId);
-  const { status, note } = citizenRequestStatusUpdateSchema.parse(input);
+  const { status, note, expectedStatus } = citizenRequestStatusUpdateSchema.parse(input);
 
   return lockedWrite(actor, actor.role, async (tx) => {
     const existing = await tx.citizenRescueRequest.findUniqueOrThrow({
       where: { id: requestId },
+      include: { assignedOperation: { select: { teams: { where: { isActive: true }, take: 1, select: { id: true } } } } },
     });
 
     if (actor.role === "GROUND_OFFICER") {
@@ -898,9 +764,19 @@ export async function updateCitizenRequestStatus(
       }
     }
 
+    if ((expectedStatus && expectedStatus !== existing.status) ||
+        !nextRescueStatuses(existing.status).includes(status)) {
+      throw new AppError(409, "STATUS_CONFLICT", `Current status is ${existing.status}. Review the latest request before updating.`);
+    }
+
+    if (status === "TEAM_ASSIGNED" && !existing.assignedOperation?.teams.length) {
+      throw new AppError(409, "TEAM_REQUIRED", "Assign an active team to the operation first.");
+    }
+
     const updated = await tx.citizenRescueRequest.update({
       where: { id: requestId },
       data: { status, statusNotes: note },
+      omit: { submissionId: true, submissionHash: true },
     });
 
     await tx.citizenRequestEvent.create({

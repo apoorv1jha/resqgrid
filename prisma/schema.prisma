@@ -806,6 +806,8 @@ model RescueCluster {
 
 model CitizenRescueRequest {
   id                  String                   @id @default(uuid()) @db.Uuid
+  submissionId        String?                 @unique @db.Uuid
+  submissionHash      String?
   trackingCode        String                   @unique
   reporterName        String
   reporterPhone       String

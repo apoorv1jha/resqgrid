@@ -39,6 +39,7 @@ const text = z.string().trim();
 
 export const citizenRescueSubmitSchema = z
   .strictObject({
+    submissionId: z.uuid().optional(),
     reporterName: text.min(2, "Enter your full name.").max(100),
     reporterPhone: text
       .regex(/^[+\d][\d ()-]{6,20}$/, "Enter a valid contact phone number.")
@@ -104,6 +105,7 @@ export const clusterPlanSchema = z.strictObject({
 });
 
 export const citizenRequestStatusUpdateSchema = z.strictObject({
+  expectedStatus: z.enum(citizenRequestStatuses).optional(),
   status: z.enum(citizenRequestStatuses),
   note: text.min(4, "Provide an operational status note.").max(400),
 });

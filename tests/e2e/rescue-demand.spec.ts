@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
 import { origin } from "./origin";
 
 async function loginAsAuthority(page: Page) {
@@ -44,6 +45,18 @@ test("citizens submit SOS requests, track status, and authority plans clustered 
       .getByLabel("Situation Description *")
       .fill("Ground floor flooded up to chest height, five family members waiting on terrace.");
 
+    let firstCode = "";
+    let requestId = "";
+    await citizen.route("**/api/public/rescue-requests", async route => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      const { data } = await response.json();
+      firstCode = data.trackingCode;
+      requestId = data.id;
+      await route.abort("failed");
+    }, { times: 1 });
+    await citizen.getByRole("button", { name: "Submit Rescue Request" }).click();
+    await expect(citizen.getByText(/Network error while submitting/)).toBeVisible();
     await citizen.getByRole("button", { name: "Submit Rescue Request" }).click();
 
     await expect(
@@ -52,6 +65,7 @@ test("citizens submit SOS requests, track status, and authority plans clustered 
     const trackingCode = (
       await citizen.locator(".civic-receipt-code-box strong").innerText()
     ).trim();
+    expect(trackingCode).toBe(firstCode);
     expect(trackingCode).toMatch(/^SOS-\d{4}-[A-F0-9]+$/);
 
     await citizen.getByRole("button", { name: "Track this request" }).click();
@@ -66,6 +80,11 @@ test("citizens submit SOS requests, track status, and authority plans clustered 
       .poll(() => citizen.evaluate(() => document.documentElement.scrollWidth))
       .toBe(375);
 
+    const db = new PrismaClient();
+    const team = await db.rescueTeam.create({ data: { name: "SOS field test team", code: crypto.randomUUID(), organizationType: "VOLUNTEER" } });
+    expect(await db.citizenRescueRequest.count({ where: { reporterName: "Test Caller", district: "Patna" } })).toBe(1);
+    await db.$disconnect();
+
     // Authority reviews clustered demand and launches rescue operation
     await loginAsAuthority(page);
     await page.goto("/authority/rescue-demand");
@@ -79,19 +98,30 @@ test("citizens submit SOS requests, track status, and authority plans clustered 
       }),
     ).toBeVisible({ timeout: 25_000 });
 
-    await page.getByRole("button", { name: "Re-cluster open SOS" }).click();
-    await expect(page.getByText(/Spatial clustering completed/)).toBeVisible({
-      timeout: 35_000,
-    });
+    await page.getByLabel("Show requests").selectOption("oldest");
+    await expect(page.locator("summary").filter({ hasText: trackingCode })).toHaveCount(1);
 
+    const queueRow = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: trackingCode }) });
+    await queueRow.locator("summary").click();
+    await queueRow.getByRole("link", { name: "Open deployment planner" }).click();
+    await page.getByLabel("Assign Available Team").selectOption(team.id);
     await page
       .getByRole("button", { name: "Create Rescue Operation & Assign" })
       .click();
-    await expect(page.getByText(/Operation OP-/)).toBeVisible({
+    await expect(page.getByRole("status").filter({ hasText: /Operation OP-/ })).toBeVisible({
       timeout: 45_000,
     });
 
-    // Citizen tracking now shows TEAM_ASSIGNED / CLUSTERED with operation details
+    const patch = (expectedStatus: string, status: string) => page.request.patch(
+      `/api/rescue-requests/${requestId}/status`,
+      { headers: { Origin: origin }, data: { expectedStatus, status, note: "Field update confirmed." } },
+    );
+    await expect(page.locator("summary").filter({ hasText: trackingCode })).toHaveCount(0);
+    expect((await patch("TEAM_ASSIGNED", "RESCUE_IN_PROGRESS")).status()).toBe(200);
+    expect((await patch("RESCUE_IN_PROGRESS", "RESCUED")).status()).toBe(200);
+    expect((await patch("TEAM_ASSIGNED", "RESCUE_IN_PROGRESS")).status()).toBe(409);
+
+    // Citizen tracking reflects the completed rescue and linked operation.
     await citizen.goto("/");
     await citizen.getByRole("tab", { name: /Track Request Status/ }).click();
     await citizen.getByLabel("SOS Reference Tracking Code").fill(trackingCode);

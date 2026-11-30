@@ -1,5 +1,6 @@
 "use client";
 
+import { nextRescueStatuses } from "@/lib/rescue/status";
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
 import type { Role } from "@prisma/client";
@@ -123,6 +124,11 @@ type ResourceOption = {
 export type OperatorDemandPayload = {
   clusters: ClusterRow[];
   requests: CitizenRequestRow[];
+  attention: Record<"critical" | "oldest" | "stale", {
+    id: string; trackingCode: string; district: string; addressLandmark: string;
+    status: string; clusterId: string | null; assignedOperationId: string | null;
+    createdAt: string; updatedAt: string;
+  }[]>;
   areas: AreaRow[];
   teams: TeamRow[];
   locations: Array<{
@@ -175,6 +181,7 @@ export function OperatorRescueConsole({
     initialData.clusters[0]?.id ?? null,
   );
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const [queue, setQueue] = useState<keyof OperatorDemandPayload["attention"]>("critical");
   const [districtFilter, setDistrictFilter] = useState("");
   const [includeResolved, setIncludeResolved] = useState(false);
   const [radiusKm, setRadiusKm] = useState(1.5);
@@ -357,7 +364,7 @@ export function OperatorRescueConsole({
     }
   }
 
-  async function handleUpdateRequestStatus(requestId: string) {
+  async function handleUpdateRequestStatus(requestId: string, expectedStatus: string) {
     const nextStatus = statusDraft[requestId];
     const nextNote = noteDraft[requestId]?.trim();
     if (!nextStatus || !nextNote || nextNote.length < 4) {
@@ -373,7 +380,7 @@ export function OperatorRescueConsole({
       const res = await fetch(`/api/rescue-requests/${requestId}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus, note: nextNote }),
+        body: JSON.stringify({ status: nextStatus, note: nextNote, expectedStatus }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -381,6 +388,10 @@ export function OperatorRescueConsole({
           kind: "err",
           text: json?.error?.message ?? "Failed to update request status.",
         });
+        if (res.status === 409) {
+          await reloadData();
+          setStatusDraft((prev) => ({ ...prev, [requestId]: "" }));
+        }
         return;
       }
       await reloadData();
@@ -535,6 +546,37 @@ export function OperatorRescueConsole({
 
   return (
     <div className="demand-console">
+      {role === "AUTHORITY" && (
+        <section className="panel attention-queue">
+          <h2>Needs attention</h2>
+          <header>
+          <label>Show requests{" "}
+            <select value={queue} onChange={event => setQueue(event.target.value as typeof queue)}>
+              <option value="critical">Critical without an active team</option>
+              <option value="oldest">Oldest without an active team</option>
+              <option value="stale">Assigned without an update for 30 minutes</option>
+            </select>
+          </label>
+          <Button variant="outline" onClick={() => void reloadData().catch(() => setBanner({ kind: "err", text: "Could not refresh the queue." }))}>Refresh queue</Button>
+          </header>
+          {data.attention[queue].length === 0 && <p>No matching requests.</p>}
+          {data.attention[queue].map(request => (
+            <details key={request.id}>
+              <summary>{request.trackingCode} · {request.district} · {formatLabel(request.status)}</summary>
+              <p>{request.addressLandmark}</p>
+              <p>Received {new Date(request.createdAt).toUTCString()} · Updated {new Date(request.updatedAt).toUTCString()}</p>
+              {request.assignedOperationId ? (
+                <Link href={`/authority/operations/${request.assignedOperationId}`}>Open operation</Link>
+              ) : request.clusterId ? (
+                <a href="#deployment-planner" onClick={() => {
+                  syncFormToCluster(data.clusters.find(c => c.id === request.clusterId) ?? null);
+                  setSelectedRequestId(request.id);
+                }}>Open deployment planner</a>
+              ) : <p>Awaiting grouping</p>}
+            </details>
+          ))}
+        </section>
+      )}
       {/* KPI Strip */}
       <div className="stats-grid">
         <div className="stat-card">
@@ -776,7 +818,7 @@ export function OperatorRescueConsole({
                   <h2>{selectedCluster.clusterCode} — {selectedCluster.district}</h2>
                   <p className="muted">{selectedCluster.title}</p>
                 </div>
-                <span className="civic-badge status-active">
+                <span id="deployment-planner" className="civic-badge status-active">
                   {formatLabel(selectedCluster.status)}
                 </span>
               </div>
@@ -1161,7 +1203,7 @@ export function OperatorRescueConsole({
                         <div className="demand-status-updater">
                           <select
                             aria-label={`Update status for ${req.trackingCode}`}
-                            value={statusDraft[req.id] ?? req.status}
+                            value={nextRescueStatuses(req.status).includes(statusDraft[req.id]) ? statusDraft[req.id] : ""}
                             onChange={(e) =>
                               setStatusDraft((prev) => ({
                                 ...prev,
@@ -1169,13 +1211,10 @@ export function OperatorRescueConsole({
                               }))
                             }
                           >
-                            <option value="CLUSTERED">Clustered</option>
-                            <option value="TEAM_ASSIGNED">Team assigned</option>
-                            <option value="RESCUE_IN_PROGRESS">
-                              Rescue in progress
-                            </option>
-                            <option value="RESCUED">Rescued</option>
-                            <option value="CLOSED">Closed</option>
+                            <option value="">Select next status</option>
+                            {nextRescueStatuses(req.status).map(status => (
+                              <option key={status} value={status}>{formatLabel(status)}</option>
+                            ))}
                           </select>
                           <Input
                             aria-label={`Status note for ${req.trackingCode}`}
@@ -1192,8 +1231,8 @@ export function OperatorRescueConsole({
                             type="button"
                             size="sm"
                             variant="outline"
-                            disabled={updatingReqId === req.id}
-                            onClick={() => void handleUpdateRequestStatus(req.id)}
+                            disabled={updatingReqId === req.id || !nextRescueStatuses(req.status).includes(statusDraft[req.id])}
+                            onClick={() => void handleUpdateRequestStatus(req.id, req.status)}
                           >
                             {updatingReqId === req.id ? "Saving…" : "Update"}
                           </Button>

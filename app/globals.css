@@ -792,6 +792,27 @@ select:focus {
   border-radius: 8px;
   min-width: 0;
 }
+.attention-queue {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+.attention-queue header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.attention-queue select {
+  max-width: 100%;
+}
+.attention-queue details {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.attention-queue summary {
+  cursor: pointer;
+}
 .panel-heading {
   display: flex;
   justify-content: space-between;

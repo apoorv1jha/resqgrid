@@ -16,6 +16,7 @@
     "test": "bun test tests/unit",
     "test:e2e": "bun scripts/e2e.ts",
     "db:local": "bun scripts/local-db.ts",
+    "rescue:cluster": "tsx scripts/cluster-pending.ts",
     "alerts:sync": "tsx scripts/sachet-sync.ts",
     "alerts:watch": "tsx scripts/sachet-sync.ts --watch"
   },
