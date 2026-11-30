@@ -1,4 +1,21 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = \"production\" ]; then npm run db:migrate; fi"
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = \"production\" ]; then npm run db:migrate; fi",
+  "functions": {
+    "api/sos-recovery.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ],
+      "maxDuration": 150,
+      "includeFiles": "node_modules/.prisma/client/**"
+    }
+  },
+  "schedules": {
+    "sos-recovery": {
+      "schedule": "*/15 * * * *",
+      "function": "api/sos-recovery"
+    }
+  }
 }
