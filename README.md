@@ -212,7 +212,7 @@ The public form reuses a submission UUID when retrying the same details. The API
 the same tracking code. Changing the fields under the same ID returns 409.
 
 The response confirms that PostgreSQL saved the SOS. Grouping runs after the response.
-Schedule `npm run rescue:cluster` every minute as a recovery sweep for interrupted workers.
+Vercel runs the private `sos-recovery` function every 15 minutes in production to recover interrupted work. Inspect its run history under Schedules. For a manual sweep on another host, use `npm run rescue:cluster`.
 Pending requests remain visible to authorities while they await grouping. The Needs
 attention queue shows up to 25 requests per filter and uses a 30-minute threshold for
 assigned requests without an update.
