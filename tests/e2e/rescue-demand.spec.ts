@@ -138,10 +138,10 @@ test("residents can go straight to tracking and back to a rescue request", async
   for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Flood assistance");
-    await page.goto("/#track-request");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Help during a flood.");
+    await page.getByRole("link", {name:"Track a request"}).click();
     await expect(page.getByLabel("SOS Reference Tracking Code")).toBeVisible();
-    await page.getByRole("tab", {name:"Request help", exact:true}).click();
+    await page.getByRole("link", {name:"Request rescue", exact:true}).click();
     await expect(page.getByLabel("Caller / Affected Person Name *")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }

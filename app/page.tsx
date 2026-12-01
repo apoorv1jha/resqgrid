@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import {
   ArrowUpRight,
   ClipboardCheck,
@@ -10,6 +11,7 @@ import {
 import { ThemeToggle } from "@/components/layout/controls";
 import { SectionHead } from "@/components/section-head";
 import { Brand } from "@/components/shared";
+import { Button } from "@/components/ui/button";
 import { FloodPreparednessSection } from "@/components/civic/flood-preparedness";
 import {
   PublicResources,
@@ -44,7 +46,7 @@ const workflow = [
   {
     title: "Check for updates",
     description:
-      "Open “Track status” with your code to see the latest update from the response team.",
+      "Open “Track a request” with your code to see the latest update from the response team.",
     icon: ClipboardCheck,
   },
 ];
@@ -90,6 +92,12 @@ export default async function Home({
 
   return (
     <div className="landing-page">
+      <div className="help-line">
+        <div className="help-line-inner">
+          <a href="tel:112"><PhoneCall size={15} aria-hidden="true" /> Emergency <strong>112</strong></a>
+          <a href="tel:1070">State disaster helpline <strong>1070</strong></a>
+        </div>
+      </div>
       <header className="landing-header">
         <div className="landing-header-inner">
           <Brand />
@@ -108,16 +116,20 @@ export default async function Home({
       </header>
 
       <main id="main-content" className="landing-content">
-        <header className="rescue-masthead">
-          <div>
-            <h1>Flood assistance</h1>
-            <p>Report where help is needed, or follow a request you’ve already sent.</p>
+        <section className="resident-intro" aria-labelledby="landing-title">
+          <div className="resident-intro-copy">
+            <h1 id="landing-title">Help during <br />a flood<span aria-hidden="true">.</span></h1>
+            <p>Request help for yourself or someone nearby. If anyone is in immediate danger, <a href="tel:112">call 112</a>.</p>
+            <div className="resident-actions">
+              <Button asChild className="button-emergency"><a href="#request-help">Request rescue <ArrowUpRight size={18} aria-hidden="true" /></a></Button>
+              <a className="track-link" href="#track-request">Track a request <span aria-hidden="true">→</span></a>
+            </div>
           </div>
-          <div className="rescue-directory" aria-label="Emergency phone numbers">
-            <a href="tel:112"><span><PhoneCall size={16} aria-hidden="true" /> Emergency response</span><strong>112</strong></a>
-            <a href="tel:1070"><span>State disaster helpline</span><strong>1070</strong></a>
-          </div>
-        </header>
+          <figure className="resident-photo">
+            <Image src="/urban-flood-response.jpg" alt="Cars partially submerged on a flooded street" fill loading="eager" sizes="(max-width: 680px) 100vw, 48vw" />
+            <figcaption>Illustrative photograph · <a href="https://unsplash.com/license">Unsplash</a></figcaption>
+          </figure>
+        </section>
 
         <CitizenRescueHub initialDemand={serializedDemand} />
 
