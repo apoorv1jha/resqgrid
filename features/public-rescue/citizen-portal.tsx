@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   ClipboardCopy,
   Clock,
@@ -320,11 +319,7 @@ export function CitizenRescueHub({
       {/* Mode Tabs */}
       <div className="civic-hub-panel">
         <div className="civic-hub-header">
-          <div>
-            <h2 id="rescue-portal-title">
-              Rescue desk
-            </h2>
-          </div>
+          <h2 id="rescue-portal-title" className="desk-label">Rescue desk</h2>
           <div className="civic-tabs" role="tablist" aria-label="Citizen portal views">
             <button
               type="button"
@@ -442,12 +437,6 @@ export function CitizenRescueHub({
                 </div>
               ) : (
                 <form className="civic-sos-form" onSubmit={handleSubmit}>
-                  <div className="civic-form-notice">
-                    <AlertTriangle size={16} aria-hidden="true" />
-                    <span>
-                      In immediate danger? <a className="track-link-inline" href="tel:112">Call 112</a>.
-                    </span>
-                  </div>
 
                   {submitError && (
                     <div role="alert" className="error-banner">
@@ -455,6 +444,7 @@ export function CitizenRescueHub({
                     </div>
                   )}
 
+                  <h3 className="request-section-title">Who can we contact?</h3>
                   <div className="civic-form-row">
                     <div className="form-field">
                       <label htmlFor="sos-name">Caller / Affected Person Name *</label>
@@ -480,6 +470,7 @@ export function CitizenRescueHub({
                     </div>
                   </div>
 
+                  <h3 className="request-section-title">What’s happening?</h3>
                   <div className="civic-form-row">
                     <div className="form-field">
                       <label htmlFor="sos-category">Emergency Type *</label>
@@ -553,6 +544,7 @@ export function CitizenRescueHub({
                     </div>
                   </div>
 
+                  <h3 className="request-section-title">Where is help needed?</h3>
                   <div className="civic-form-row">
                     <div className="form-field">
                       <label htmlFor="sos-district">Affected City / Locality *</label>
@@ -687,7 +679,7 @@ export function CitizenRescueHub({
             <div className="civic-picker-column">
               <div className="civic-picker-head">
                 <div>
-                  <h3>Where is help needed?</h3>
+                  <h3>Mark the location</h3>
                   <p>
                     Tap the map to mark the location where help is needed.
                   </p>
